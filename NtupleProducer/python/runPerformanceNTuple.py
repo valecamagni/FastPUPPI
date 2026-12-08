@@ -19,6 +19,7 @@ process.MessageLogger.cerr.FwkReport.reportEvery = 1
 
 process.source = cms.Source("PoolSource",
     fileNames = cms.untracked.vstring("root://eoscms.cern.ch//eos/cms/store/cmst3/group/l1tr/vcamagni/L1TauID/DATA/FPinputs/m20/4STEPS/142Xv0/inputs140X_7099344_3054.root"),
+    #fileNames = cms.untracked.vstring("file:inputs151X.root"),
     inputCommands = cms.untracked.vstring("keep *", 
             "drop l1tPFClusters_*_*_*",
             "drop l1tPFTracks_*_*_*",
@@ -387,6 +388,35 @@ def addLHEPart():
     )
     process.extraPFStuff.add(process.lheInfoTable)
 
+
+def addGenParticles():
+
+    genPartTable = simpleGenParticleFlatTableProducer.clone(
+        src = cms.InputTag("genParticles"),
+        doc = cms.string("all gen particles"),
+        name = cms.string("GenPart"),
+        singleton = cms.bool(False),
+        extension = cms.bool(False),
+        variables = cms.PSet(
+            pt  = Var("pt",  float, precision=8),
+            eta = Var("eta", float, precision=8),
+            phi = Var("phi", float, precision=8),
+            mass = Var("mass", float, precision=8),
+            pdgId = Var("pdgId", int, doc="PDG ID of the particle"),
+            status = Var("status", int, doc="Status code"),
+            vz = Var("vz", float, precision=8, doc="Z coordinate of the vertex"),
+            charge = Var("charge", int, doc="Electric charge"),
+            prompt = Var(
+                "2*statusFlags().isPrompt() + statusFlags().isDirectPromptTauDecayProduct()",
+                int, doc="Particle promptness status"
+            ),
+            genPartIdxMother = Var("?numberOfMothers>0?motherRef(0).key():-1", "int16", doc="index of the mother particle"),
+        )
+    )
+
+    process.genPartTable = genPartTable
+    process.extraPFStuff.add(process.genPartTable)
+    
 
 ##### STO PRENDENDO SOLO I GENELE E GENMU DA TAU
 def addGen(pdgs):
@@ -852,6 +882,52 @@ def addGenVisTausConstituents(N):
                    )
 
 
+
+def addGenTaus():
+
+    process.genTaus = cms.EDProducer(
+        "GenTauProducer",
+        srcGenParticles = cms.InputTag("genParticles")
+    )
+
+    process.genTauTable = simpleGenParticleFlatTableProducer.clone(
+        src  = cms.InputTag("genTaus"),
+        cut  = cms.string("pt > 5."), 
+        name = cms.string("GenTaus"),
+        doc  = cms.string("generator-level taus including neutrinos (full four-momentum)"),
+        variables = cms.PSet(
+            pt     = Var("pt",  float, precision=8),
+            eta    = Var("eta", float, precision=8),
+            phi    = Var("phi", float, precision=8),
+            mass   = Var("mass", float, precision=8),
+            charge = Var("charge", "int16"),
+            vz     = Var("vz", float, precision=8),
+
+            decayMode = Var("status", "uint8", doc = "Hadronic tau decay mode encoded in status: 0=OneProng0PiZero, 1=OneProng1PiZero, 2=OneProng2PiZero, 10=ThreeProng0PiZero, 11=ThreeProng1PiZero, 15=Other"),
+            genPartIdxMother = Var("? numberOfMothers > 0 ? motherRef(0).key() : -1", "int16", doc = "index of the mother particle in the GenPart collection"),
+        )
+    )
+
+    process.extraPFStuff.add(
+        process.genTaus,
+        process.genTauTable
+    )
+
+
+def addGenTauConstituents(N):
+    for i in range(N):
+        for var in ["pt", "eta", "phi", "mass", "pdgId", "vz"]:
+            setattr(
+                process.genTauTable.variables,
+                f"dau{i}_{var}",
+                Var(
+                    f"? daughterRefVector().size() > {i} ? daughterRefVector().at({i}).{var} : -1",
+                    float if var != "pdgId" else "int16"
+                )
+            )
+
+
+
 def addDecodedTk(regs=['HGCal','Barrel']):        
     for reg in regs:
         decTkTable = cms.EDProducer("SimpleCandidateFlatTableProducer",
@@ -1032,7 +1108,8 @@ def saveCands():
                                            moreVariables = cms.PSet(
                                                puppiWeight = cms.string("puppiWeight"),
                                                pdgId = cms.string("pdgId"),
-                                               charge = cms.string("charge")
+                                               charge = cms.string("charge"),
+                                               vz = cms.string("vz")
                                            ),
                                        )
     monitorPerf("L1PF", "l1tLayer1:PF", saveCands=True)
@@ -1053,5 +1130,16 @@ def saveGenCands():
     process.p += process.gencandTable
 
 
+def addPileupInfo():
 
-addTkMu()
+    process.puTable = cms.EDProducer("NPUTablesProducer",
+        src = cms.InputTag("slimmedAddPileupInfo"),
+        pvsrc = cms.InputTag("offlineSlimmedPrimaryVertices"),
+        zbins = cms.vdouble( [0.0,1.7,2.6,3.0,3.5,4.2,5.2,6.0,7.5,9.0,12.0] ),
+        savePtHatMax = cms.bool(True),
+    )
+
+    process.p += process.puTable
+
+
+
